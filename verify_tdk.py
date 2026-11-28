@@ -343,6 +343,42 @@ def test_swe_sft_expander():
     print("[PASS] 10. SWE-bench SFT dataset expander (filtering, dedup, trainer schema compat)")
 
 
+def test_chunked_loss_and_multimodal_filter():
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from tdk_gemma_trainer import chunked_causal_lm_loss, inject_ternary_lora
+
+    torch.manual_seed(0)
+    logits = torch.randn(2, 40, 257, requires_grad=True)
+    labels = torch.randint(0, 257, (2, 40))
+    labels[:, :20] = -100  # prompt masking
+
+    # Exact parity with standard F.cross_entropy
+    ref_loss = F.cross_entropy(
+        logits[:, :-1, :].reshape(-1, 257),
+        labels[:, 1:].reshape(-1),
+        ignore_index=-100,
+    )
+    chk_loss = chunked_causal_lm_loss(logits, labels, chunk_size=7)
+    assert torch.allclose(ref_loss, chk_loss, atol=1e-5), f"Chunked loss mismatch: {ref_loss} vs {chk_loss}"
+
+    # Verify frozen vision/audio towers are skipped by default
+    class DummyMM(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.language_model = nn.Module()
+            self.language_model.q_proj = nn.Linear(16, 16, bias=False)
+            self.vision_tower = nn.Module()
+            self.vision_tower.q_proj = nn.Linear(16, 16, bias=False)
+            self.audio_tower = nn.Module()
+            self.audio_tower.q_proj = nn.Linear(16, 16, bias=False)
+
+    mm = DummyMM()
+    inj = inject_ternary_lora(mm, ["q_proj"], r=4, lora_alpha=8)
+    assert list(inj.keys()) == ["language_model.q_proj"], f"Multimodal tower leaked into LoRA: {list(inj.keys())}"
+    print("[PASS] 11. Chunked CE loss mathematical parity & vision/audio tower LoRA exclusion")
+
+
 if __name__ == "__main__":
     test_t_plus_plus_csv()
     test_packer_and_tdk_roundtrip()
@@ -353,4 +389,5 @@ if __name__ == "__main__":
     test_gemma4_ternary_lora_and_submission()
     test_rex_gemma_bridge()
     test_swe_sft_expander()
-    print("\n✅ ALL 10 TDK v1.2 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")
+    test_chunked_loss_and_multimodal_filter()
+    print("\n✅ ALL 11 TDK v1.2 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")

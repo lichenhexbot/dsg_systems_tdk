@@ -139,6 +139,48 @@ def _infer_linear_dims(module: nn.Module) -> Optional[Tuple[int, int]]:
     return None
 
 
+EXCLUDED_MULTIMODAL_KEYWORDS = ("vision", "audio", "multi_modal", "mm_projector", "image_encoder")
+
+
+def chunked_causal_lm_loss(
+    logits: torch.Tensor,
+    labels: torch.Tensor,
+    chunk_size: int = 128,
+    ignore_index: int = -100,
+) -> torch.Tensor:
+    """
+    Computes mathematically exact next-token CrossEntropyLoss in small token chunks
+    so huge vocabularies (Gemma 4's 262,144 tokens) never allocate a multi-GB FP32
+    logits + grad_logits spike on 15 GB T4 GPUs.
+    """
+    shift_logits = logits[:, :-1, :].contiguous()
+    shift_labels = labels[:, 1:].contiguous().to(shift_logits.device)
+
+    flat_logits = shift_logits.view(-1, shift_logits.size(-1))
+    flat_labels = shift_labels.view(-1)
+
+    valid_mask = flat_labels != ignore_index
+    total_valid = int(valid_mask.sum().item())
+    if total_valid == 0:
+        return flat_logits.sum() * 0.0
+
+    # Restrict strictly to supervised (non -100) positions before chunking!
+    # In SWE SFT, ~50-75% of tokens are prompt tokens (-100), so filtering first
+    # cuts softmax/CE VRAM and compute by another 2-4x automatically.
+    sup_logits = flat_logits[valid_mask]
+    sup_labels = flat_labels[valid_mask]
+
+    total_loss = torch.zeros((), device=shift_logits.device, dtype=torch.float32)
+    n_sup = sup_labels.size(0)
+    for start in range(0, n_sup, chunk_size):
+        end = min(start + chunk_size, n_sup)
+        chunk_l = sup_logits[start:end].float()
+        chunk_y = sup_labels[start:end]
+        total_loss = total_loss + F.cross_entropy(chunk_l, chunk_y, reduction="sum")
+
+    return total_loss / float(total_valid)
+
+
 def inject_ternary_lora(
     model: nn.Module,
     target_modules: List[str],
@@ -146,10 +188,13 @@ def inject_ternary_lora(
     lora_alpha: int = 32,
     lora_dropout: float = 0.05,
     deadzone: float = 0.5,
+    include_multimodal: bool = False,
 ) -> Dict[str, TernaryLoRALinear]:
     """
     Freezes all base model parameters and replaces matching target linear
-    projections with `TernaryLoRALinear` wrappers. Returns `{module_path: wrapper}`.
+    projections with `TernaryLoRALinear` wrappers. By default excludes frozen
+    vision/audio towers so only language-model projections receive LoRA weights.
+    Returns `{module_path: wrapper}`.
     """
     for p in model.parameters():
         p.requires_grad = False
@@ -159,12 +204,20 @@ def inject_ternary_lora(
 
     # Collect first so we don't mutate while iterating
     candidates = []
+    skipped_mm = 0
     for full_name, module in model.named_modules():
         leaf_name = full_name.split(".")[-1]
         if leaf_name in target_set and not isinstance(module, TernaryLoRALinear):
+            lower_name = full_name.lower()
+            if not include_multimodal and any(k in lower_name for k in EXCLUDED_MULTIMODAL_KEYWORDS):
+                skipped_mm += 1
+                continue
             dims = _infer_linear_dims(module)
             if dims is not None:
                 candidates.append((full_name, module, dims))
+
+    if skipped_mm > 0:
+        print(f"🧊 Kept {skipped_mm} frozen vision/audio projections untouched (language-only LoRA)")
 
     if not candidates:
         raise RuntimeError(
@@ -577,15 +630,28 @@ def train(args):
             "device_map": "auto" if device.type == "cuda" else None,
             "trust_remote_code": True,
         }
+        # On multi-GPU setups (e.g. Kaggle 2x T4 15 GB), reserve extra headroom on GPU 0
+        # so accelerate shards transformer layers across BOTH GPUs instead of filling GPU 0.
+        if device.type == "cuda" and torch.cuda.device_count() > 1:
+            max_mem = {}
+            for i in range(torch.cuda.device_count()):
+                total_gib = torch.cuda.get_device_properties(i).total_memory / (1024 ** 3)
+                frac = 0.55 if i == 0 else 0.85
+                max_mem[i] = f"{max(4, int(total_gib * frac))}GiB"
+            load_kwargs["max_memory"] = max_mem
+            print(f"⚖️  Multi-GPU sharding enabled across {torch.cuda.device_count()} GPUs: max_memory={max_mem}")
+
         if args.load_in_4bit and device.type == "cuda":
             from transformers import BitsAndBytesConfig
 
+            compute_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
             load_kwargs["quantization_config"] = BitsAndBytesConfig(
                 load_in_4bit=True,
                 bnb_4bit_quant_type="nf4",
                 bnb_4bit_use_double_quant=True,
-                bnb_4bit_compute_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+                bnb_4bit_compute_dtype=compute_dtype,
             )
+            print(f"🔧 4-bit NF4 QLoRA active (compute_dtype={compute_dtype})")
         else:
             load_kwargs["torch_dtype"] = (
                 torch.bfloat16 if (device.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
@@ -593,8 +659,10 @@ def train(args):
 
         print(f"📥 Loading base model from '{args.model_path}'...")
         model = AutoModelForCausalLM.from_pretrained(args.model_path, **load_kwargs)
+        if hasattr(model, "config"):
+            model.config.use_cache = False
         if args.gradient_checkpointing and hasattr(model, "gradient_checkpointing_enable"):
-            model.gradient_checkpointing_enable()
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
             if hasattr(model, "enable_input_require_grads"):
                 model.enable_input_require_grads()
 
@@ -612,6 +680,7 @@ def train(args):
         lora_alpha=args.lora_alpha,
         lora_dropout=args.lora_dropout,
         deadzone=args.deadzone,
+        include_multimodal=args.include_multimodal,
     )
 
     trainable_params = [p for p in model.parameters() if p.requires_grad]
@@ -629,33 +698,65 @@ def train(args):
         collate_fn=lambda b: collate_padded(b, pad_id=pad_id),
     )
 
-    optimizer = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = None
+    if args.load_in_4bit and device.type == "cuda":
+        try:
+            import bitsandbytes as bnb
+            optimizer = bnb.optim.PagedAdamW8bit(trainable_params, lr=args.lr, weight_decay=args.weight_decay)
+            print("⚡ Using bitsandbytes PagedAdamW8bit optimizer (low VRAM)")
+        except Exception:
+            optimizer = None
+    if optimizer is None:
+        optimizer = torch.optim.AdamW(trainable_params, lr=args.lr, weight_decay=args.weight_decay)
+
     total_steps = max(1, (len(loader) * args.epochs) // max(1, args.grad_accum))
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=args.lr * 0.1)
+
+    # Determine input device (GPU 0 when sharded via device_map="auto")
+    try:
+        input_device = next(model.parameters()).device
+    except StopIteration:
+        input_device = device
 
     model.train()
     global_step = 0
     t0 = time.time()
 
     for epoch in range(args.epochs):
-        optimizer.zero_grad()
+        optimizer.zero_grad(set_to_none=True)
         running_loss = 0.0
         for step, batch in enumerate(loader, 1):
-            input_ids = batch["input_ids"].to(device)
-            labels = batch["labels"].to(device)
-            attention_mask = batch["attention_mask"].to(device)
+            input_ids = batch["input_ids"].to(input_device)
+            labels = batch["labels"]
+            attention_mask = batch["attention_mask"].to(input_device)
 
-            out = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
-            loss = out.loss / max(1, args.grad_accum)
+            # Compute logits without passing labels so we run memory-safe chunked CE loss
+            out = model(input_ids=input_ids, attention_mask=attention_mask)
+            raw_loss = chunked_causal_lm_loss(out.logits, labels, chunk_size=args.loss_chunk_size)
+            loss = raw_loss / max(1, args.grad_accum)
             loss.backward()
-            running_loss += float(out.loss.item())
+            running_loss += float(raw_loss.detach().item())
+            del out, raw_loss, loss
 
             if step % args.grad_accum == 0 or step == len(loader):
-                torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
+                # Clip gradients per-device so multi-GPU sharding (e.g. 2x T4) never hits device mismatches
+                params_by_dev: Dict[torch.device, List[torch.nn.Parameter]] = {}
+                for p in trainable_params:
+                    if p.grad is not None:
+                        params_by_dev.setdefault(p.device, []).append(p)
+                for dev_params in params_by_dev.values():
+                    torch.nn.utils.clip_grad_norm_(dev_params, max_norm=1.0)
                 optimizer.step()
                 scheduler.step()
-                optimizer.zero_grad()
+                optimizer.zero_grad(set_to_none=True)
                 global_step += 1
+
+            if step == 1 or step % 25 == 0 or step == len(loader):
+                print(
+                    f"   Epoch [{epoch + 1}/{args.epochs}] Step [{step}/{len(loader)}] | "
+                    f"Avg Loss: {running_loss / step:.4f} | Elapsed: {time.time() - t0:.1f}s",
+                    flush=True,
+                )
 
         avg_loss = running_loss / max(1, len(loader))
         # Monitor ternary zero-sparsity across lora_B
@@ -719,6 +820,8 @@ def parse_args():
     p.add_argument("--weight-decay", type=float, default=0.01)
     p.add_argument("--load-in-4bit", action="store_true", help="Load base model in NF4 QLoRA mode (bitsandbytes)")
     p.add_argument("--gradient-checkpointing", action="store_true")
+    p.add_argument("--loss-chunk-size", type=int, default=128, help="Token chunk size for memory-safe CE loss")
+    p.add_argument("--include-multimodal", action="store_true", help="Also inject LoRA into vision/audio towers")
     p.add_argument("--smoke-test", action="store_true", help="Run fast offline synthetic Gemma-shaped smoke test")
     p.add_argument("--cpu", action="store_true")
     return p.parse_args()
