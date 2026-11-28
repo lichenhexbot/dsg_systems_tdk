@@ -10,3 +10,10 @@ dsg_sentinel_bridge
 .jekyll-cache/
 _site/
 *.log
+__pycache__/
+*.pyc
+tri_hole_blocklist.txt
+*.tdk
+submission.zip
+adapters/
+outputs/

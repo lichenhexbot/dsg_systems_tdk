@@ -81,10 +81,20 @@ InspectionResult inspect_payload(const std::string& payload, const int8_t* unpac
             break;
         }
 
+        // Specific 3-byte invisible / BiDi UTF-8 smuggling sequences (ZWSP/ZWJ, BiDi overrides/isolates, BOM)
+        // Avoids false-positiving on normal typography (curly quotes, em-dashes, bullets).
         if ((b == 0xE2 || b == 0xEF) && (i + 2 < payload.size())) {
             unsigned char b1 = static_cast<unsigned char>(payload[i + 1]);
             unsigned char b2 = static_cast<unsigned char>(payload[i + 2]);
-            if ((b1 >= 0x80 && b1 <= 0xBF) && (b2 >= 0x80 && b2 <= 0xBF)) {
+            bool is_e2_smuggle = (b == 0xE2) && (
+                (b1 == 0x80 && ((b2 >= 0x8B && b2 <= 0x8F) || (b2 >= 0xAA && b2 <= 0xAE))) ||
+                (b1 == 0x81 && (b2 >= 0xA0 && b2 <= 0xA9))
+            );
+            bool is_ef_smuggle = (b == 0xEF) && (
+                (b1 == 0xBB && b2 == 0xBF) ||
+                (b1 == 0xBF && (b2 >= 0xB9 && b2 <= 0xBB))
+            );
+            if (is_e2_smuggle || is_ef_smuggle) {
                 res.blocked = true;
                 res.reason = "3-BYTE SMUGGLING INTERCEPT: Invisible UTF-8 Control/Worm Sequence";
                 break;

@@ -90,7 +90,7 @@ Each individual character sequence is encapsulated within a strict **6-Trit Symb
 | 41 | ) | 0+---- |
 | 42 | * | 0+---0 |
 | 43 | + | 0+---+ |
-| 44 | , | 0+--0- |
+| 44 | **COMMA** | 0+--0- |
 | 45 | - | 0+--00 |
 | 46 | . | 0+--0+ |
 | 47 | / | 0+--+- |
@@ -148,7 +148,7 @@ Each individual character sequence is encapsulated within a strict **6-Trit Symb
 | 99 | c | 0++-00 |
 | 100 | d | 0++-0+ |
 | 101 | e | 0++-+- |
-| 102 | f | 0++-+-0 |
+| 102 | f | 0++-+0 |
 | 103 | g | 0++-++ |
 | 104 | h | 0++0-- |
 | 105 | i | 0++0-0 |

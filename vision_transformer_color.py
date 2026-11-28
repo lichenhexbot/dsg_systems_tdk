@@ -1,11 +1,10 @@
-/*
-// =========================================================================
-// Copyright 2026 Dobrya-Sydney-Gleeman (DSG) Systems 
-// ORCID iD: https://orcid.org/0009-0009-1955-4285
-// www.flamingotangostudios.com
-//  
-// Licensed under the Apache License, Version 2.0
- */
+# =========================================================================
+# Copyright 2026 Dobrya-Sydney-Gleeman (DSG) Systems
+# ORCID iD: https://orcid.org/0009-0009-1955-4285
+# www.flamingotangostudios.com
+#
+# Licensed under the Apache License, Version 2.0
+# =========================================================================
 
 import torch
 import torch.nn.functional as F
@@ -131,14 +130,27 @@ class RexColorTransformer:
         print("+" + "-" * self.target_w + "+")
 
 if __name__ == "__main__":
-    image_path = "test_room.jpg"
+    import argparse
+
+    parser = argparse.ArgumentParser(description="REX (Retinex-Radix-3) Color Transformer")
+    parser.add_argument("--image", default="test_room.jpg", help="Path to input image")
+    parser.add_argument("--retinex", dest="retinex", action="store_true", default=None,
+                        help="Enable Retinex log-illumination edge mode")
+    parser.add_argument("--direct", dest="retinex", action="store_false",
+                        help="Use direct normalized ternary photo mode (bypass Retinex)")
+    parser.add_argument("--no-ansi", action="store_true", help="Skip ANSI terminal rendering")
+    args = parser.parse_args()
+
+    image_path = args.image
     transformer = RexColorTransformer(target_w=64, target_h=40)
 
     # =========================================================================
-    # TOGGLE RETINEX vs. REGULAR PHOTO VIEWING HERE (Uncomment one line):
+    # TOGGLE RETINEX vs. REGULAR PHOTO VIEWING HERE (or pass --retinex/--direct):
     # =========================================================================
     # USE_RETINEX_FILTER = True    # <-- Retinex Log-Illumination Edge Mode
-    USE_RETINEX_FILTER = False # <-- Uncomment this line for Regular Ternary Photo Mode!
+    USE_RETINEX_FILTER = False     # <-- Regular Ternary Photo Mode
+    if args.retinex is not None:
+        USE_RETINEX_FILTER = args.retinex
 
     if os.path.exists(image_path):
         print(f"📸 Ingesting real color asset: '{image_path}'")
@@ -166,7 +178,8 @@ if __name__ == "__main__":
         g_trit = transformer.project_to_radix3(g_ref, threshold_alpha=0.25)
         b_trit = transformer.project_to_radix3(b_ref, threshold_alpha=0.25)
 
-        transformer.render_ansi_color_vision(r_trit, g_trit, b_trit)
+        if not args.no_ansi:
+            transformer.render_ansi_color_vision(r_trit, g_trit, b_trit)
 
         # Link to weights.h and run Bidirectional DiffusionGemma Projection!
         weights_matrix = transformer.load_weights_h()

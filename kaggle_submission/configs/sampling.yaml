@@ -1,0 +1,8 @@
+# Generation config tuned for vLLM + Gemma 4 tool calling & LoRA compatibility.
+# Note: `thinking_level` is intentionally omitted per HARNESS_README.md §2.4.
+temperature: 0.2
+top_p: 0.95
+max_output_tokens: 16384
+thinking_config:
+  include_thoughts: true
+  thinking_budget: 4096
