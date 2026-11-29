@@ -284,6 +284,21 @@ def test_swe_sft_expander():
         "-    return a - b\n"
         "+    return a + b\n"
     )
+    # Kaggle tasks.jsonl format: plain unified diff without `diff --git` preamble (multi-file)
+    kaggle_plain_patch = (
+        "--- a/fastapi/routing.py\n"
+        "+++ b/fastapi/routing.py\n"
+        "@@ -10,3 +10,3 @@\n"
+        " def route_ok(x):\n"
+        "-    return False\n"
+        "+    return True\n"
+        "--- a/fastapi/params.py\n"
+        "+++ b/fastapi/params.py\n"
+        "@@ -5,3 +5,3 @@\n"
+        " def param_ok(y):\n"
+        "-    return None\n"
+        "+    return y\n"
+    )
     django_patch = sample_patch.replace("pkg/math_utils.py", "django/views.py")
     html_patch = (
         "diff --git a/web/index.html b/web/index.html\n"
@@ -302,9 +317,9 @@ def test_swe_sft_expander():
             json.dumps({
                 "instance_id": "fastapi_1",
                 "repo": "fastapi/fastapi",
-                "problem_statement": "Fix add sign",
+                "problem_statement": "Fix routing & params",
                 "hints_text": "",
-                "patch": sample_patch,
+                "patch": kaggle_plain_patch,
             }) + "\n",
             encoding="utf-8",
         )
@@ -340,7 +355,9 @@ def test_swe_sft_expander():
         assert stats == {"kaggle_tasks": 1, "extra_tasks_added": 1, "total_tasks": 2}, f"Unexpected stats: {stats}"
         sft_examples = build_swe_sft_examples(out_path)
         assert len(sft_examples) == 2
-    print("[PASS] 10. SWE-bench SFT dataset expander (filtering, dedup, trainer schema compat)")
+        assert "fastapi/routing.py" in sft_examples[0]["response"]
+        assert "fastapi/params.py" in sft_examples[0]["response"]
+    print("[PASS] 10. SWE-bench SFT dataset expander & plain `--- a/` unified diff parser")
 
 
 def test_chunked_loss_and_multimodal_filter():

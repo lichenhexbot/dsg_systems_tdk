@@ -46,8 +46,12 @@ def _is_clean_python_patch(patch: str, max_patch_lines: int) -> bool:
     lines = _patch_line_count(patch)
     if lines == 0 or lines > max_patch_lines:
         return False
-    # Require at least one modified .py file and avoid HTML/JS/CSS-only diffs
-    has_py = any(ln.startswith("diff --git ") and ln.strip().endswith(".py") for ln in patch.splitlines())
+    # Require at least one modified .py file (supports both `diff --git` and plain `+++ b/...`)
+    has_py = any(
+        (ln.startswith("diff --git ") and ln.strip().endswith(".py"))
+        or (ln.startswith("+++ ") and ln[4:].split("\t", 1)[0].strip().endswith(".py"))
+        for ln in patch.splitlines()
+    )
     return has_py
 
 

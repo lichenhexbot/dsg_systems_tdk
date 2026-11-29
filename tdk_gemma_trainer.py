@@ -433,13 +433,24 @@ def load_ternary_lora(
 # 3. KAGGLE SWE TRAJECTORY BUILDER (tasks.jsonl -> SFT EXAMPLES)
 # ====================================================================
 
+def _strip_diff_path(raw_path: str) -> Optional[str]:
+    cleaned = raw_path.split("\t", 1)[0].strip()
+    if not cleaned or cleaned == "/dev/null":
+        return None
+    if cleaned.startswith(("a/", "b/")):
+        cleaned = cleaned[2:]
+    return cleaned or None
+
+
 def _parse_patch_files_and_hunks(patch_text: str) -> List[Tuple[str, str, str]]:
     """
-    Extracts `(filepath, old_snippet, new_snippet)` blocks from a unified git diff
-    so we can construct realistic `edit_file` training trajectories from gold patches.
+    Extracts `(filepath, old_snippet, new_snippet)` blocks from a unified diff
+    (supporting both `diff --git a/... b/...` and plain `--- a/...` / `+++ b/...`
+    unified diffs used by Kaggle's `tasks.jsonl`) so we can construct realistic
+    `edit_file` training trajectories from gold patches.
     """
     edits: List[Tuple[str, str, str]] = []
-    current_file = None
+    current_file: Optional[str] = None
     in_hunk = False
     old_lines: List[str] = []
     new_lines: List[str] = []
@@ -459,13 +470,24 @@ def _parse_patch_files_and_hunks(patch_text: str) -> List[Tuple[str, str, str]]:
             in_hunk = False
             m = re.search(r" b/(.+)$", line)
             current_file = m.group(1).strip() if m else None
+        elif line.startswith("--- "):
+            flush()
+            in_hunk = False
+            fallback = _strip_diff_path(line[4:])
+            if fallback:
+                current_file = fallback
+        elif line.startswith("+++ "):
+            in_hunk = False
+            target = _strip_diff_path(line[4:])
+            if target:
+                current_file = target
         elif line.startswith("@@ "):
             flush()
             in_hunk = True
         elif in_hunk and current_file:
-            if line.startswith("-") and not line.startswith("--- "):
+            if line.startswith("-"):
                 old_lines.append(line[1:])
-            elif line.startswith("+") and not line.startswith("+++ "):
+            elif line.startswith("+"):
                 new_lines.append(line[1:])
             elif line.startswith(" "):
                 old_lines.append(line[1:])
