@@ -379,6 +379,64 @@ def test_chunked_loss_and_multimodal_filter():
     print("[PASS] 11. Chunked CE loss mathematical parity & vision/audio tower LoRA exclusion")
 
 
+def test_ternary_lora_loader_and_exclude_modules():
+    import json
+    from tdk_gemma_trainer import (
+        PEFT_EXCLUDE_MULTIMODAL_REGEX,
+        _SmokeGemmaForCausalLM,
+        export_ternary_lora,
+        inject_ternary_lora,
+        load_ternary_lora,
+    )
+
+    torch.manual_seed(7)
+    base = _SmokeGemmaForCausalLM()
+    base_state = {k: v.clone() for k, v in base.state_dict().items()}
+    x = torch.randint(1, 512, (2, 16))
+    base.eval()
+    with torch.no_grad():
+        base_logits = base(x).logits.clone()
+
+    # Train 2 steps so lora_B becomes non-zero
+    inj = inject_ternary_lora(base, ["q_proj", "v_proj", "o_proj"], r=4, lora_alpha=16)
+    opt = torch.optim.AdamW([p for p in base.parameters() if p.requires_grad], lr=5e-2)
+    base.train()
+    for _ in range(3):
+        opt.zero_grad()
+        out = base(x, labels=x)
+        out.loss.backward()
+        opt.step()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        adir = Path(tmp) / "ternary_swe_lora"
+        export_ternary_lora(
+            injected=inj,
+            adapter_dir=adir,
+            tdk_path=None,
+            base_model_name="gemma-4-e4b-it-qat-w4a16-ct",
+            target_modules=["q_proj", "v_proj", "o_proj"],
+            r=4,
+            lora_alpha=16,
+            lora_dropout=0.0,
+            deadzone=0.5,
+            export_dtype=torch.float32,
+            exclude_multimodal=True,
+        )
+        cfg = json.loads((adir / "adapter_config.json").read_text(encoding="utf-8"))
+        assert cfg["exclude_modules"] == PEFT_EXCLUDE_MULTIMODAL_REGEX
+
+        # Reload into a fresh copy of base and confirm 0 unexpected keys & live logit delta
+        fresh = _SmokeGemmaForCausalLM()
+        fresh.load_state_dict(base_state)
+        load_ternary_lora(fresh, adir, verify_ternary=True)
+        fresh.eval()
+        with torch.no_grad():
+            adapted_logits = fresh(x).logits
+        max_diff = (adapted_logits - base_logits).abs().max().item()
+        assert max_diff > 1e-4, f"Adapter had no effect on logits (max_diff={max_diff})"
+    print(f"[PASS] 12. load_ternary_lora (0 unexpected keys, PEFT exclude_modules, live delta={max_diff:.4f})")
+
+
 if __name__ == "__main__":
     test_t_plus_plus_csv()
     test_packer_and_tdk_roundtrip()
@@ -390,4 +448,5 @@ if __name__ == "__main__":
     test_rex_gemma_bridge()
     test_swe_sft_expander()
     test_chunked_loss_and_multimodal_filter()
-    print("\n✅ ALL 11 TDK v1.2 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")
+    test_ternary_lora_loader_and_exclude_modules()
+    print("\n✅ ALL 12 TDK v1.2 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")

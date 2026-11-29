@@ -140,6 +140,7 @@ def _infer_linear_dims(module: nn.Module) -> Optional[Tuple[int, int]]:
 
 
 EXCLUDED_MULTIMODAL_KEYWORDS = ("vision", "audio", "multi_modal", "mm_projector", "image_encoder")
+PEFT_EXCLUDE_MULTIMODAL_REGEX = r".*(vision_tower|audio_tower|embed_vision|embed_audio|multi_modal).*"
 
 
 def chunked_causal_lm_loss(
@@ -267,6 +268,7 @@ def export_ternary_lora(
     lora_dropout: float,
     deadzone: float,
     export_dtype: torch.dtype = torch.bfloat16,
+    exclude_multimodal: bool = True,
 ) -> Dict[str, float]:
     """
     Exports:
@@ -302,6 +304,7 @@ def export_ternary_lora(
         "auto_mapping": None,
         "base_model_name_or_path": base_model_name,
         "bias": "none",
+        "exclude_modules": PEFT_EXCLUDE_MULTIMODAL_REGEX if exclude_multimodal else None,
         "fan_in_fan_out": False,
         "inference_mode": True,
         "init_lora_weights": True,
@@ -353,6 +356,77 @@ def export_ternary_lora(
         stats["tdk_savings_pct"] = (1.0 - (stats["tdk_kb"] / max(1e-6, stats["fp32_equiv_kb"]))) * 100.0
 
     return stats
+
+
+def load_ternary_lora(
+    model: nn.Module,
+    adapter_dir: Path,
+    deadzone: float = 0.5,
+    verify_ternary: bool = True,
+) -> Dict[str, TernaryLoRALinear]:
+    """
+    Injects `TernaryLoRALinear` layers matching `adapter_config.json` and loads
+    all PEFT-formatted `adapter_model.safetensors` tensors (`base_model.model.<path>.lora_{A,B}.weight`)
+    with strict 0-missing / 0-unexpected key verification.
+    """
+    adapter_dir = Path(adapter_dir)
+    cfg = json.loads((adapter_dir / "adapter_config.json").read_text(encoding="utf-8"))
+    target_modules = list(cfg["target_modules"])
+    r = int(cfg["r"])
+    lora_alpha = int(cfg["lora_alpha"])
+    include_mm = cfg.get("exclude_modules") is None
+
+    injected = inject_ternary_lora(
+        model,
+        target_modules=target_modules,
+        r=r,
+        lora_alpha=lora_alpha,
+        lora_dropout=0.0,
+        deadzone=deadzone,
+        include_multimodal=include_mm,
+    )
+
+    st_weights = safetensors_load(str(adapter_dir / "adapter_model.safetensors"))
+    matched = 0
+    unexpected = []
+
+    with torch.no_grad():
+        for raw_key, tensor in st_weights.items():
+            # Strip PEFT prefix ("base_model.model.") and suffix (".lora_A[.default].weight")
+            k = raw_key
+            if k.startswith("base_model.model."):
+                k = k[len("base_model.model."):]
+            m = re.match(r"^(.+)\.(lora_[AB])(?:\.[^.]+)?\.weight$", k)
+            if not m:
+                unexpected.append(raw_key)
+                continue
+            mod_path, which = m.group(1), m.group(2)
+            layer = injected.get(mod_path)
+            if layer is None:
+                unexpected.append(raw_key)
+                continue
+            if verify_ternary and torch.unique(tensor.float()).numel() > 3:
+                raise AssertionError(f"Non-ternary tensor in adapter: {raw_key}")
+            param = getattr(layer, which)
+            if tuple(param.shape) != tuple(tensor.shape):
+                raise ValueError(f"Shape mismatch on {raw_key}: expected {tuple(param.shape)}, got {tuple(tensor.shape)}")
+            param.data.copy_(tensor.to(device=param.device, dtype=param.dtype))
+            matched += 1
+
+    expected_total = len(injected) * 2
+    if unexpected or matched != expected_total:
+        raise RuntimeError(
+            f"TernaryLoRA load mismatch: matched={matched}/{expected_total}, unexpected={len(unexpected)} "
+            f"(sample unexpected: {unexpected[:3]})"
+        )
+
+    # Confirm lora_B is active (non-zero delta)
+    nonzero_b = sum(1 for layer in injected.values() if layer.lora_B.detach().abs().max().item() > 0)
+    print(
+        f"✅ Loaded {matched}/{expected_total} TernaryLoRA tensors cleanly "
+        f"(0 missing, 0 unexpected, {nonzero_b}/{len(injected)} active lora_B layers)"
+    )
+    return injected
 
 
 # ====================================================================
@@ -784,6 +858,7 @@ def train(args):
         lora_dropout=args.lora_dropout,
         deadzone=args.deadzone,
         export_dtype=export_dtype,
+        exclude_multimodal=not args.include_multimodal,
     )
 
     print("-------------------------------------------------------------------------------")
