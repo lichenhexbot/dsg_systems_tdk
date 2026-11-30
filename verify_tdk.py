@@ -454,6 +454,56 @@ def test_ternary_lora_loader_and_exclude_modules():
     print(f"[PASS] 12. load_ternary_lora (0 unexpected keys, PEFT exclude_modules, live delta={max_diff:.4f})")
 
 
+def test_native_tool_calling_sft_dataset():
+    import json
+    from tdk_gemma_trainer import CausalLMTokenDataset, SWE_TOOL_FUNCTIONS, build_swe_sft_examples
+
+    class _DummyTokenizer:
+        chat_template = None
+        def encode(self, text, add_special_tokens=False):
+            return [ord(c) % 250 + 1 for c in text]
+
+    patch = (
+        "--- a/httpx/_client.py\n"
+        "+++ b/httpx/_client.py\n"
+        "@@ -10,3 +10,3 @@\n"
+        " def build_url(u):\n"
+        "-    return u\n"
+        "+    return u.strip()\n"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        jpath = Path(tmp) / "tasks.jsonl"
+        jpath.write_text(
+            json.dumps({
+                "instance_id": "httpx_1",
+                "repo": "encode/httpx",
+                "problem_statement": "Strip whitespace from URL",
+                "hints_text": "",
+                "patch": patch,
+            }) + "\n",
+            encoding="utf-8",
+        )
+        examples = build_swe_sft_examples(jpath)
+        assert len(examples) == 1
+        msgs = examples[0]["messages"]
+        tool_names_called = [
+            tc["function"]["name"]
+            for m in msgs
+            if m["role"] == "assistant" and m.get("tool_calls")
+            for tc in m["tool_calls"]
+        ]
+        assert tool_names_called == ["read_file", "edit_file", "submit_patch"], f"Unexpected calls: {tool_names_called}"
+        assert len(SWE_TOOL_FUNCTIONS) == 9
+
+        ds = CausalLMTokenDataset(examples, _DummyTokenizer(), max_length=2048)
+        assert len(ds) == 1
+        item = ds[0]
+        masked = int((item["labels"] == -100).sum().item())
+        supervised = int((item["labels"] != -100).sum().item())
+        assert masked > 0 and supervised > 0, f"Invalid label masking: masked={masked}, sup={supervised}"
+    print(f"[PASS] 13. Native Gemma 4 multi-turn tool-call SFT dataset (tools={tool_names_called}, sup={supervised}, masked={masked})")
+
+
 if __name__ == "__main__":
     test_t_plus_plus_csv()
     test_packer_and_tdk_roundtrip()
@@ -466,4 +516,5 @@ if __name__ == "__main__":
     test_swe_sft_expander()
     test_chunked_loss_and_multimodal_filter()
     test_ternary_lora_loader_and_exclude_modules()
-    print("\n✅ ALL 12 TDK v1.2 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")
+    test_native_tool_calling_sft_dataset()
+    print("\n✅ ALL 13 TDK v1.3 + GEMMA 4 TRAINER + REX BRIDGE VERIFICATION CHECKS PASSED.")

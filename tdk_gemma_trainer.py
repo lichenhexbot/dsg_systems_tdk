@@ -496,13 +496,131 @@ def _parse_patch_files_and_hunks(patch_text: str) -> List[Tuple[str, str, str]]:
     return edits
 
 
-def build_swe_sft_examples(tasks_jsonl: Path, max_tasks: Optional[int] = None) -> List[Dict[str, str]]:
+# ====================================================================
+# 3B. NATIVE GEMMA 4 SWE TOOL SCHEMAS (MATCHES HARNESS_README.md §6)
+# ====================================================================
+
+def _tool_read_file(filepath: str, start_line: int = 1, end_line: int = 150) -> str:
+    """Read a file from /workspace with 1-indexed inclusive line slicing.
+
+    Args:
+        filepath: Relative path inside /workspace.
+        start_line: First line number to read (1-indexed).
+        end_line: Last line number to read (inclusive).
     """
-    Converts Kaggle's `tasks.jsonl` into structured Gemma 4 SWE-agent SFT examples
-    teaching concise diagnosis -> targeted `read_file` -> focused `edit_file` ->
-    verification -> `submit_patch`.
+    return ""
+
+
+def _tool_edit_file(filepath: str, old_string: str, new_string: str, allow_multiple: bool = False) -> str:
+    """Replace old_string with new_string in an existing file inside /workspace.
+
+    Args:
+        filepath: Relative path inside /workspace.
+        old_string: Exact existing code block to replace.
+        new_string: Replacement code block.
+        allow_multiple: Allow replacing multiple occurrences.
     """
-    examples: List[Dict[str, str]] = []
+    return ""
+
+
+def _tool_write_file(filepath: str, content: str) -> str:
+    """Create or overwrite a file inside /workspace.
+
+    Args:
+        filepath: Relative path inside /workspace.
+        content: Full file content to write.
+    """
+    return ""
+
+
+def _tool_run_command(command: str) -> str:
+    """Execute a bash command inside /workspace (offline sandbox).
+
+    Args:
+        command: Shell command to run via /bin/bash -c.
+    """
+    return ""
+
+
+def _tool_get_status() -> str:
+    """Return remaining tool-call and time budgets and current patch status."""
+    return ""
+
+
+def _tool_submit_patch() -> str:
+    """Stage untracked file intents and submit the final git diff HEAD patch."""
+    return ""
+
+
+def _tool_get_code_neighbors(node: str, edge_type: str = "", max_neighbors: int = 50) -> str:
+    """Find callers and callees of a symbol in the repository call graph.
+
+    Args:
+        node: Qualified or short Python symbol name.
+        edge_type: Optional edge type filter (e.g. 'calls').
+        max_neighbors: Maximum neighbor symbols to return.
+    """
+    return ""
+
+
+def _tool_search_similar_code(query: str, k: int = 10) -> str:
+    """Find top-k repository code symbols most similar to query.
+
+    Args:
+        query: Symbol path or short name to search.
+        k: Number of similar nodes to return.
+    """
+    return ""
+
+
+def _tool_get_code_subgraph(nodes: List[str]) -> str:
+    """Extract the induced dependency subgraph connecting a list of symbols.
+
+    Args:
+        nodes: List of symbol names.
+    """
+    return ""
+
+
+# Assign exact competition tool names so `apply_chat_template(tools=...)` emits exact names
+_tool_read_file.__name__ = "read_file"
+_tool_edit_file.__name__ = "edit_file"
+_tool_write_file.__name__ = "write_file"
+_tool_run_command.__name__ = "run_command"
+_tool_get_status.__name__ = "get_status"
+_tool_submit_patch.__name__ = "submit_patch"
+_tool_get_code_neighbors.__name__ = "get_code_neighbors"
+_tool_search_similar_code.__name__ = "search_similar_code"
+_tool_get_code_subgraph.__name__ = "get_code_subgraph"
+
+SWE_TOOL_FUNCTIONS = [
+    _tool_run_command,
+    _tool_read_file,
+    _tool_edit_file,
+    _tool_write_file,
+    _tool_get_status,
+    _tool_submit_patch,
+    _tool_get_code_neighbors,
+    _tool_search_similar_code,
+    _tool_get_code_subgraph,
+]
+
+SWE_SYSTEM_PROMPT = (
+    "You are Dobrya SWE Coder, a disciplined Python software engineering agent inside /workspace. "
+    "Use read_file and code-graph tools to locate the root cause, apply minimal fixes with edit_file "
+    "(never modifying test files, pytest.ini, or conftest.py), verify via run_command, and call "
+    "submit_patch() as your final tool action."
+)
+
+
+def build_swe_sft_examples(tasks_jsonl: Path, max_tasks: Optional[int] = None) -> List[Dict]:
+    """
+    Converts `tasks.jsonl` into native multi-turn tool-calling SWE trajectories
+    (`messages` with real `read_file` -> `edit_file` -> `submit_patch` tool_calls)
+    so Gemma 4's `apply_chat_template(tools=...)` teaches native `<|tool_call>` syntax
+    compatible with Kaggle's vLLM `tool_call_parser='gemma4'`.
+    """
+    examples: List[Dict] = []
     with tasks_jsonl.open("r", encoding="utf-8") as f:
         for idx, raw_line in enumerate(f):
             if max_tasks is not None and idx >= max_tasks:
@@ -516,82 +634,218 @@ def build_swe_sft_examples(tasks_jsonl: Path, max_tasks: Optional[int] = None) -
                 continue
 
             repo = item.get("repo", "unknown/repo")
-            problem = (item.get("problem_statement") or "").strip()[:3500]
-            hints = (item.get("hints_text") or "").strip()[:1200]
+            problem = (item.get("problem_statement") or "").strip()[:2200]
+            hints = (item.get("hints_text") or "").strip()[:600]
             edits = _parse_patch_files_and_hunks(patch)
             if not edits:
                 continue
 
-            files_touched = sorted({fp for fp, _, _ in edits})
+            # Keep focused hunks so full multi-turn trajectory fits inside max_length
+            selected_edits = edits[:3]
+            files_touched = sorted({fp for fp, _, _ in selected_edits})
+            first_file, first_old, _ = selected_edits[0]
+
             user_prompt = (
-                f"Repository: {repo}\n\n"
+                f"You are evaluating a software engineering task for repository {repo}.\n\n"
                 f"Problem Statement:\n{problem}\n"
             )
             if hints:
-                user_prompt += f"\nHints:\n{hints}\n"
-            user_prompt += (
-                "\nProduce a concise diagnostic plan, the exact incremental `edit_file` "
-                "changes to fix the root cause in `/workspace` (without modifying test files "
-                "or `pytest.ini`/`conftest.py`), verification command, and final `submit_patch`."
-            )
+                user_prompt += f"\n## Hints:\n{hints}\n"
 
-            edit_blocks = []
-            for fp, old_s, new_s in edits[:6]:
-                edit_blocks.append(
-                    json.dumps(
+            messages: List[Dict] = [
+                {"role": "system", "content": SWE_SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+                # Turn 1: Inspect the primary target file
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
                         {
-                            "tool": "edit_file",
-                            "args": {
-                                "filepath": fp,
-                                "old_string": old_s[:1200],
-                                "new_string": new_s[:1200],
+                            "id": "call_read_1",
+                            "type": "function",
+                            "function": {
+                                "name": "read_file",
+                                "arguments": {"filepath": first_file, "start_line": 1, "end_line": 150},
                             },
-                        },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_read_1",
+                    "name": "read_file",
+                    "content": json.dumps(
+                        {"status": "ok", "filepath": first_file, "content": first_old[:900]},
                         ensure_ascii=False,
-                    )
+                    ),
+                },
+            ]
+
+            # Turn 2..K: Apply each real hunk via native edit_file tool_calls
+            for h_idx, (fp, old_s, new_s) in enumerate(selected_edits, 1):
+                call_id = f"call_edit_{h_idx}"
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "type": "function",
+                                "function": {
+                                    "name": "edit_file",
+                                    "arguments": {
+                                        "filepath": fp,
+                                        "old_string": old_s[:800],
+                                        "new_string": new_s[:800],
+                                    },
+                                },
+                            }
+                        ],
+                    }
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": "edit_file",
+                        "content": json.dumps(
+                            {"status": "ok", "filepath": fp, "occurrences": 1, "strategy": "exact"},
+                            ensure_ascii=False,
+                        ),
+                    }
                 )
 
-            assistant_target = (
-                f"### Root Cause & Target Files\n"
-                f"Target files: {', '.join(files_touched)}\n\n"
-                f"### Incremental Edits\n"
-                + "\n".join(edit_blocks)
-                + "\n\n### Verification & Submission\n"
-                "1. Run targeted pytest via `run_command` to confirm fix and regressions.\n"
-                "2. Ensure no temporary files remain in `/workspace` (keep repro scripts in `/tmp`).\n"
-                "3. Call `submit_patch()` as the final action."
+            # Final tool turn: submit_patch()
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call_submit_1",
+                            "type": "function",
+                            "function": {"name": "submit_patch", "arguments": {}},
+                        }
+                    ],
+                }
+            )
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_submit_1",
+                    "name": "submit_patch",
+                    "content": json.dumps(
+                        {"status": "ok", "patch_size": len(patch), "files_changed": len(files_touched)},
+                        ensure_ascii=False,
+                    ),
+                }
+            )
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": f"Applied the verified root-cause fix in {', '.join(files_touched)} and submitted the patch.",
+                }
             )
 
-            examples.append({"prompt": user_prompt, "response": assistant_target})
+            examples.append(
+                {
+                    "prompt": user_prompt,
+                    "response": f"Fixed {', '.join(files_touched)}",
+                    "messages": messages,
+                }
+            )
     return examples
 
 
-class CausalLMTokenDataset(Dataset):
-    """Tokenizes prompt+response pairs and masks prompt tokens (-100) from loss."""
+def _render_chat(tokenizer, messages: List[Dict], add_generation_prompt: bool = False) -> str:
+    """Renders messages using the tokenizer's native Gemma 4 chat template with SWE tools."""
+    if hasattr(tokenizer, "apply_chat_template") and getattr(tokenizer, "chat_template", None):
+        try:
+            return tokenizer.apply_chat_template(
+                messages,
+                tools=SWE_TOOL_FUNCTIONS,
+                tokenize=False,
+                add_generation_prompt=add_generation_prompt,
+            )
+        except Exception:
+            # Fallback without `tools` if a non-Gemma4 test tokenizer lacks tool schema support
+            return tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=add_generation_prompt,
+            )
+    # Minimal fallback for synthetic tokenizers without a Jinja chat_template
+    parts = []
+    for m in messages:
+        role = m["role"]
+        content = m.get("content") or ""
+        if m.get("tool_calls"):
+            tc_str = "".join(
+                f"<|tool_call>call:{tc['function']['name']}{json.dumps(tc['function']['arguments'])}<tool_call|>"
+                for tc in m["tool_calls"]
+            )
+            content = (content + tc_str).strip()
+        parts.append(f"<|turn>{role}\n{content}<turn|>\n")
+    if add_generation_prompt:
+        parts.append("<|turn>model\n")
+    return "".join(parts)
 
-    def __init__(self, examples: List[Dict[str, str]], tokenizer, max_length: int = 2048):
+
+class CausalLMTokenDataset(Dataset):
+    """
+    Tokenizes native multi-turn Gemma 4 tool-calling conversations and applies
+    strict assistant-only loss masking (-100 on system, user, and tool_response turns).
+    """
+
+    def __init__(self, examples: List[Dict], tokenizer, max_length: int = 1280):
         self.samples = []
-        eos_id = tokenizer.eos_token_id if tokenizer.eos_token_id is not None else 1
+        preview_logged = False
 
         for ex in examples:
-            prompt_text = f"<start_of_turn>user\n{ex['prompt']}<end_of_turn>\n<start_of_turn>model\n"
-            resp_text = f"{ex['response']}<end_of_turn>"
+            messages = ex["messages"]
+            full_text = _render_chat(tokenizer, messages, add_generation_prompt=False)
+            full_ids = tokenizer.encode(full_text, add_special_tokens=False)
 
-            p_ids = tokenizer.encode(prompt_text, add_special_tokens=True)
-            r_ids = tokenizer.encode(resp_text, add_special_tokens=False) + [eos_id]
+            # If over max_length, shrink the user problem statement first so tool calls are never cut off
+            if len(full_ids) > max_length and len(messages) >= 2 and messages[1]["role"] == "user":
+                trimmed_msgs = [dict(m) for m in messages]
+                trimmed_msgs[1]["content"] = trimmed_msgs[1]["content"][:600] + "\n...[truncated]..."
+                full_text = _render_chat(tokenizer, trimmed_msgs, add_generation_prompt=False)
+                full_ids = tokenizer.encode(full_text, add_special_tokens=False)
+                messages = trimmed_msgs
 
-            # Reserve space for response if prompt is long
-            max_prompt = max(64, max_length - min(len(r_ids), max_length // 2))
-            p_ids = p_ids[:max_prompt]
-            r_ids = r_ids[: max_length - len(p_ids)]
-            if not r_ids:
+            # Build exact assistant-only label mask via incremental prefix lengths
+            labels = [-100] * len(full_ids)
+            for i, msg in enumerate(messages):
+                if msg["role"] != "assistant":
+                    continue
+                prefix_text = _render_chat(tokenizer, messages[:i], add_generation_prompt=True)
+                upto_text = _render_chat(tokenizer, messages[: i + 1], add_generation_prompt=False)
+                start_idx = len(tokenizer.encode(prefix_text, add_special_tokens=False))
+                end_idx = min(len(full_ids), len(tokenizer.encode(upto_text, add_special_tokens=False)))
+                for pos in range(start_idx, end_idx):
+                    labels[pos] = full_ids[pos]
+
+            if len(full_ids) > max_length:
+                full_ids = full_ids[:max_length]
+                labels = labels[:max_length]
+
+            if not any(y != -100 for y in labels):
                 continue
 
-            input_ids = p_ids + r_ids
-            labels = [-100] * len(p_ids) + r_ids
+            if not preview_logged:
+                preview_logged = True
+                has_tc = "<|tool_call>" in full_text or "call:edit_file" in full_text
+                sup_count = sum(1 for y in labels if y != -100)
+                print(
+                    f"🔎 Native Chat Template Verified: len={len(full_ids)} tokens | "
+                    f"supervised={sup_count} assistant tokens | native_tool_call_tokens={has_tc}"
+                )
+
             self.samples.append(
                 {
-                    "input_ids": torch.tensor(input_ids, dtype=torch.long),
+                    "input_ids": torch.tensor(full_ids, dtype=torch.long),
                     "labels": torch.tensor(labels, dtype=torch.long),
                 }
             )
@@ -909,11 +1163,11 @@ def parse_args():
     p.add_argument("--lora-alpha", type=int, default=32)
     p.add_argument("--lora-dropout", type=float, default=0.05)
     p.add_argument("--deadzone", type=float, default=0.5, help="Absmean deadzone threshold (0.5=BitNet b1.58)")
-    p.add_argument("--max-length", type=int, default=2048)
+    p.add_argument("--max-length", type=int, default=1280)
     p.add_argument("--batch-size", type=int, default=1)
     p.add_argument("--grad-accum", type=int, default=4)
-    p.add_argument("--epochs", type=int, default=3)
-    p.add_argument("--lr", type=float, default=2e-4)
+    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--lr", type=float, default=5e-5)
     p.add_argument("--weight-decay", type=float, default=0.01)
     p.add_argument("--load-in-4bit", action="store_true", help="Load base model in NF4 QLoRA mode (bitsandbytes)")
     p.add_argument("--gradient-checkpointing", action="store_true")

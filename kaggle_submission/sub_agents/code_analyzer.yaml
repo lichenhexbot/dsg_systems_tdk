@@ -1,26 +1,20 @@
 # Read-only code-graph & file explorer wrapped as an AgentTool
 # Uses the SAME base model as agent.yaml (strict Single Base Model Rule).
-# Note: No `..` in !include paths to satisfy adk-submission PathTraversalError rules.
-name: code_analyzer
+name: code_analyzer_agent
+description: Analyzes repository source files and symbol graphs to locate root causes.
 model: gemma-4-e4b-it-qat-w4a16-ct
 # Optional specialized adapter:
 # adapter: ternary_swe_lora
-description: >
-  Read-only codebase exploration agent that uses the pre-computed AST code graph,
-  node embeddings, and targeted file reads to pinpoint bug locations and call paths.
 instruction: !include analyzer.md
-generate_content_config:
-  temperature: 0.1
-  top_p: 0.95
-  max_output_tokens: 8192
-  thinking_config:
-    include_thoughts: false
-    thinking_budget: 2048
-include_contents: none
-disallow_transfer_to_parent: true
-disallow_transfer_to_peers: true
 tools:
+  - read_file
   - search_similar_code
   - get_code_neighbors
   - get_code_subgraph
-  - read_file
+generate_content_config:
+  temperature: 0.2
+  top_p: 0.95
+  max_output_tokens: 8192
+  thinking_config:
+    thinking_budget: 2048
+    include_thoughts: true

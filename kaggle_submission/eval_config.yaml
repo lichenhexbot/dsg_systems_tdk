@@ -1,6 +1,6 @@
 # Per-task operational budgets loaded by swegemma scripts/inference.py
 evaluation:
-  timeout_seconds: 300
-  max_tool_calls: 45
-  max_time_minutes: 8
-  max_turns: 60
+  timeout_seconds: 120
+  max_tool_calls: 35
+  max_time_minutes: 5
+  max_turns: 50

@@ -1,23 +1,24 @@
-# DSG Systems TDK v1.2 — Gemma 4 Developer Agent Root Configuration
-# Follows Google ADK declarative Agent Config spec (swegemma / adk-submission)
+# DSG Systems TDK v1.3 — Gemma 4 Developer Agent Root Configuration
+# Aligned 1-for-1 with official Kaggle sample_submission ADK schema.
 name: dobrya_swe_coder
 model: gemma-4-e4b-it-qat-w4a16-ct
-# Uncomment or set via package_submission.py --adapter ternary_swe_lora once trained:
+# Set automatically via package_submission.py --adapter <path>:
 # adapter: ternary_swe_lora
 description: >
   Primary autonomous software engineering agent for diagnosing Python bugs,
   applying minimal verified fixes, and submitting clean git patches.
 instruction: !include prompts/system.md
-generate_content_config: !include configs/sampling.yaml
-skills:
-  - skills/swe_triage
 tools:
-  - agent_tool:
-      config_path: sub_agents/code_analyzer.yaml
-      skip_summarization: true
+  - run_command
   - read_file
   - edit_file
   - write_file
-  - run_command
   - get_status
   - submit_patch
+  - get_code_neighbors
+  - search_similar_code
+  - get_code_subgraph
+  - agent_tool:
+      config_path: sub_agents/code_analyzer.yaml
+      skip_summarization: true
+generate_content_config: !include configs/sampling.yaml
