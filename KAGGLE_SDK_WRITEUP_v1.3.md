@@ -77,7 +77,8 @@ Both final submissions share the exact same declarative, sandboxed ADK scaffold 
 Every script, test, YAML scaffold, and training notebook is open-sourced under **Apache 2.0** (with hardware schematics under **CERN-OHL-S-2.0**) on branch **`v1.2`** of [`lichenhexbot/dsg_systems_tdk`](https://github.com/lichenhexbot/dsg_systems_tdk/tree/v1.2):
 
 1. Run `python3 verify_tdk.py` to execute all **13 automated self-tests** (T++ codebook math, 5-to-1 `.tdk` roundtrip, `weights.h` parity, `tri_hole_guard.cpp` `-Wall -Wextra`, REX vision + LiT bridge, native Gemma 4 tool-call masking, `load_ternary_lora`, and `submission.zip` pre-flight validation).
-2. Run [TDK_Gemma4_Ternary_Trainer.ipynb](https://github.com/lichenhexbot/dsg_systems_tdk/blob/v1.2/TDK_Gemma4_Ternary_Trainer.ipynb) on Kaggle (2×T4) to reproduce **both** `V3` (`submission.zip` + `6.9 MB` `ternary_swe_lora.tdk`) and `V4` (`submission_31b_base.zip`).
+2. Unpack and verify our pre-trained **6.9 MB** `V3` organic ternary checkpoint directly from [`weights/ternary_swe_lora.tdk`](https://github.com/lichenhexbot/dsg_systems_tdk/blob/v1.2/weights/ternary_swe_lora.tdk) (step-by-step unpack, PEFT reconstruction, and Gemma 4 E4B loading guide in [`weights/README.md`](https://github.com/lichenhexbot/dsg_systems_tdk/blob/v1.2/weights/README.md)).
+3. Run [TDK_Gemma4_Ternary_Trainer.ipynb](https://github.com/lichenhexbot/dsg_systems_tdk/blob/v1.2/TDK_Gemma4_Ternary_Trainer.ipynb) on Kaggle (2×T4) to reproduce **both** `V3` (`submission.zip` + `6.9 MB` `ternary_swe_lora.tdk`) and `V4` (`submission_31b_base.zip`).
 
 Our goal beyond this competition is to empower everyday contributors on consumer GPUs and edge CPUs to train, pack, verify, and share compact **organic 1.58-bit ternary `.tdk` adapters** — proving that multiplier-free balanced-ternary specialization works end-to-end on real autonomous software engineering benchmarks today.
 
