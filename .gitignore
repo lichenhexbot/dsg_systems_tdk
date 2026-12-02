@@ -14,6 +14,7 @@ __pycache__/
 *.pyc
 tri_hole_blocklist.txt
 *.tdk
+!weights/ternary_swe_lora.tdk
 submission.zip
 adapters/
 outputs/
