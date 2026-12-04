@@ -13,7 +13,7 @@ Both final selected entries **improved on the unseen Private Leaderboard split**
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | **V1** | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2` Ternary-LoRA (raw-JSON SFT) | `0.00` | `0.00` | Baseline diagnostic |
 | **V2** | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2.2` Ternary-LoRA (`exclude_modules` fix) | `0.00` | `0.00` | Isolated PEFT loader fix |
-| **V3 (Slot 1)** | `gemma-4-e4b-it-qat-w4a16-ct` | **`v1.3` Native `<|tool_call>` 1.58-Bit Ternary-LoRA** (`6.9 MB` `.tdk`) | `0.03` | **`0.05`** | **+67% lift on unseen Private split** (E4B Small-Model Prize track) |
+| **V3 (Slot 1)** | `gemma-4-e4b-it-qat-w4a16-ct` | **`v1.3` Native  1.58-Bit Ternary-LoRA** (`6.9 MB` `.tdk`) | `0.03` | **`0.05`** | **+67% lift on unseen Private split** (E4B Small-Model Prize track) |
 | **V4 (Slot 2)** | `gemma-4-31b-it-qat-w4a16-ct` | **Dobrya ADK Scaffold** (`agent.yaml` + `code_analyzer_agent`, `3m / 25-call`) | `0.10` | **`0.12`** | **+20% lift on unseen Private split (+666 places)** |
 
 ### 🆕 New Modules & Artifacts Added in `v1.2`
