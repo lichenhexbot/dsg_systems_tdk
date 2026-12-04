@@ -1,4 +1,53 @@
-# dsg_systems_tdk
+# dsg_systems_tdk (Branch `v1.2` — TDK v1.3 Gemma 4 SDK Release)
+
+> **Branch Guide (`v1.2` vs. `main`)**
+> * **`main` branch (`v1.1`):** Frozen snapshot preserved for Paper Track reproducibility (*Evading the Binary Tax*, Oct/Nov 2026).
+> * **`v1.2` branch (`TDK v1.3` — this branch):** Active release featuring the **Gemma 4 1.58-Bit Ternary-QAT LoRA Trainer**, pre-trained **`6.9 MB` `ternary_swe_lora.tdk`** checkpoint, **REX-to-EmbeddingGemma 2 LiT Vision Bridge**, **Kaggle ADK `submission.zip` packager**, all `v1.1` bug fixes, and a **13/13 automated self-test suite** (`verify_tdk.py`).
+
+## ✨ What's New in `v1.2` (`TDK v1.3`) vs. `main` (`v1.1`)
+
+### 🏆 Verified Kaggle Gemma 4 Developer Agent Results (`FlamingoTangoStudios`)
+Both final selected entries **improved on the unseen Private Leaderboard split** (`#5,213 / 7,238`, climbing **`+666` places** on the final shakeup):
+
+| Submission | Base Model | Configuration | Public Score | Final Private Score | Notes |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **V1** | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2` Ternary-LoRA (raw-JSON SFT) | `0.00` | `0.00` | Baseline diagnostic |
+| **V2** | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2.2` Ternary-LoRA (`exclude_modules` fix) | `0.00` | `0.00` | Isolated PEFT loader fix |
+| **V3 (Slot 1)** | `gemma-4-e4b-it-qat-w4a16-ct` | **`v1.3` Native `<|tool_call>` 1.58-Bit Ternary-LoRA** (`6.9 MB` `.tdk`) | `0.03` | **`0.05`** | **+67% lift on unseen Private split** (E4B Small-Model Prize track) |
+| **V4 (Slot 2)** | `gemma-4-31b-it-qat-w4a16-ct` | **Dobrya ADK Scaffold** (`agent.yaml` + `code_analyzer_agent`, `3m / 25-call`) | `0.10` | **`0.12`** | **+20% lift on unseen Private split (+666 places)** |
+
+### 🆕 New Modules & Artifacts Added in `v1.2`
+* **[`tdk_gemma_trainer.py`](tdk_gemma_trainer.py)** — Pure PyTorch + `safetensors` **Gemma 4 1.58-Bit Ternary-QAT LoRA Trainer** (`TernaryLoRALinear` + `TernaryAbsMeanSTE`). Uses native `apply_chat_template(tools=...)` multi-turn tool calling, `exclude_modules` isolation for `Gemma4ClippableLinear` vision/audio towers, multi-GPU T4×2 sharding, `PagedAdamW8bit`, 128-token chunked CE loss, `load_ternary_lora()` (`0 missing / 0 unexpected`), and dual export (PEFT `.safetensors` + 5-to-1 packed `.tdk`).
+* **[`weights/ternary_swe_lora.tdk`](weights/ternary_swe_lora.tdk)** & **[`weights/README.md`](weights/README.md)** — Verified **`6.9 MB`** (`6,917.9 KB`) pre-trained V3 organic ternary checkpoint (`34.88M` trits across `258` Gemma 4 E4B layers, `28.6%` `lora_B` zero-sparsity, **`~10×` smaller vs. `bfloat16` / `~20×` smaller vs. `FP32`**) with copy-pasteable unpack & PEFT reconstruction instructions.
+* **[`rex_gemma_bridge.py`](rex_gemma_bridge.py)** — Upgraded **REX-to-EmbeddingGemma / EmbeddingGemma 2 Locked-Image Tuning (LiT) Bridge** with jointly-trainable `TernaryREXEncoder`, FP32 master weights, duplicate-tag-safe InfoNCE, native `.jsonl` loader, and **`29.52 KB` full-ternary `.tdk` export** (`100%` Top-1 recall on 16-prototype synthetic MRL benchmark).
+* **[`kaggle_submission/`](kaggle_submission/)** & **[`package_submission.py`](package_submission.py)** — Complete Google ADK declarative scaffold (`agent.yaml`, `sub_agents/code_analyzer.yaml`, `configs/sampling.yaml`, `eval_config.yaml`, `eval_config_31b_fast.yaml`, `prompts/system.md`) plus a strict `HARNESS_README.md` pre-flight validator & zip builder.
+* **[`swe_sft_expander.py`](swe_sft_expander.py)** & **[`TDK_Gemma4_Ternary_Trainer.ipynb`](TDK_Gemma4_Ternary_Trainer.ipynb)** — Turnkey Kaggle 2×T4 training notebook + SWE-bench dataset combiner supporting both `diff --git` and plain `--- a/` / `+++ b/` unified diffs.
+* **[`verify_tdk.py`](verify_tdk.py)** — Automated **13-check end-to-end self-test suite** covering every script, spec, binary format, C++ compile, and ADK package check.
+* **[`TRAINING_GUIDE.md`](TRAINING_GUIDE.md)** & **[`KAGGLE_SDK_WRITEUP_v1.3.md`](KAGGLE_SDK_WRITEUP_v1.3.md)** — Full community training playbook and SDK competition writeup.
+
+### 🔧 Hardened & Fixed from `main` (`v1.1`)
+* **`trit_packer.py` & `weights.h`:** Vectorized 5-to-1 packing, added multi-tensor `TDK1` `.tdk` container (`save_tdk_checkpoint` / `load_tdk_checkpoint`), and resynchronized `weights.h` byte-for-byte with `nano_weights_v1.1.bin` (eliminating stale v1.0 `-1, -1` tail padding).
+* **`run_gemma_automaton.py`:** Fixed `d_model * 8 → d_model * 3` QKV crash and `vocab_size` mismatch; added learned positional embeddings, dynamic masked discrete diffusion, tunable `--deadzone`, and `.tdk` / `weights.h` export.
+* **`T_Plus_Plus_Spec_1.1.CSV` & `T_plus_plus_spec_1.1.md`:** Fixed ASCII `102` (`f`: `0++-+-0` → `0++-+0`, 6 trits) and ASCII `44` (`COMMA`), and cleaned trailing whitespace across all 128 rows.
+* **`vision_transformer_color.py`:** Fixed C-style `/* ... */` header `SyntaxError` and added `--retinex` / `--direct` / `--no-ansi` CLI flags.
+* **`tri_hole_guard.cpp`:** Narrowed Stage A UTF-8 smuggling checks to zero-width/BiDi exploits (`ZWSP`/`ZWJ`, BiDi overrides/isolates, BOM) so normal typography (`—`, `’`, `“`) passes cleanly.
+
+### ⚡ 30-Second Quick Start (`v1.2` Branch)
+```bash
+git clone -b v1.2 https://github.com/lichenhexbot/dsg_systems_tdk.git
+cd dsg_systems_tdk
+
+# 1. Verify all 13 TDK v1.3 checks end-to-end
+python3 verify_tdk.py
+
+# 2. Run the REX-to-EmbeddingGemma full-ternary LiT bridge benchmark (~29.5 KB .tdk)
+python3 rex_gemma_bridge.py --ternary-bridge --epochs 20
+
+# 3. See weights/README.md to unpack weights/ternary_swe_lora.tdk (6.9 MB V3 checkpoint)
+#    or open TDK_Gemma4_Ternary_Trainer.ipynb on Kaggle to train your own Gemma 4 Ternary-LoRA!
+```
+
+---
 
 TinyGemma (Dobrya): A 1.58-Bit Co-Designed Discrete Text Diffusion Engine with Vision and T++ Ternary Development Kit (TDK) Security. Includes T++ Tritcode definitions.
 

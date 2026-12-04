@@ -1,6 +1,6 @@
 # Pre-Trained Organic Ternary Checkpoint (`ternary_swe_lora.tdk`)
 
-This directory contains the verified **TDK v1.3 (`V3` / `tdk-gemma4-v13-e4b`)** 1.58-bit balanced-ternary LoRA adapter trained on **`gemma-4-e4b-it`** across **314 native tool-calling SWE trajectories** (`128` Kaggle public dev tasks + `186` filtered `SWE-bench_Lite` tasks) — live Kaggle Public Leaderboard score: **`0.03`** (E2B/E4B Small-Model Prize track).
+This directory contains the verified **TDK v1.3 (`V3` / `tdk-gemma4-v13-e4b`)** 1.58-bit balanced-ternary LoRA adapter trained on **`gemma-4-e4b-it`** across **314 native tool-calling SWE trajectories** (`128` Kaggle public dev tasks + `186` filtered `SWE-bench_Lite` tasks) — verified Kaggle Leaderboard scores: **`0.03` Public → `0.05` Final Private (+67% lift on unseen repositories)** (E2B/E4B Small-Model Prize track).
 
 ## Artifact Specs
 * **File:** `weights/ternary_swe_lora.tdk` (**`6,917.9 KB` / `6.9 MB`**)

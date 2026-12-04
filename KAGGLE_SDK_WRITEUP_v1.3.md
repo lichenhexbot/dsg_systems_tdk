@@ -14,14 +14,14 @@ In our companion Paper Track submission (*Evading the Binary Tax: High-Throughpu
 
 For the **Gemma 4 Developer Agent SDK Track**, we took TDK from a micro-prototype to a **production-verified, end-to-end Gemma 4 Ternary Trainer and declarative Google ADK agent stack** (`TDK v1.3`), validated live on Kaggle's hidden private repositories with hermetic `pytest` grading.
 
-Using our two final competition slots, we demonstrate a clean, reproducible progression across both the **\$10,000 Small-Model (E2B/E4B) track** and the **Main Leaderboard**:
+Using our two final competition slots, we demonstrate a clean, reproducible progression where **both selected models improved on the unseen Private Leaderboard split** (`#5,213 / 7,238`, jumping **`+666` places** on the final shakeup):
 
-| Submission | Base Model | Adapter / Configuration | Public Score | Role |
-| :--- | :--- | :--- | :---: | :--- |
-| **V1** (`tdk-gemma4-submission`) | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2` Ternary-LoRA (186 SWE-Lite, raw-JSON SFT) | `0.00` | Baseline diagnostic |
-| **V2** (`tdk-gemma4-submission-2`) | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2.2` Ternary-LoRA (`exclude_modules` fix, raw-JSON SFT) | `0.00` | Isolated PEFT loader fix |
-| **V3** (`tdk-gemma4-v13-e4b`) ✅ **Selected (1/2)** | `gemma-4-e4b-it-qat-w4a16-ct` | **`v1.3` Native `<\|tool_call>` Ternary-QAT LoRA** (314 tasks, 258 ternary layers, `6.9 MB` `.tdk`) | **`0.03`** | **E4B Small-Model Prize Entry** |
-| **V4** (`tdk-gemma4-v13-31b-base`) ✅ **Selected (2/2)** | `gemma-4-31b-it-qat-w4a16-ct` | **Dobrya ADK Scaffold** (`agent.yaml` + `code_analyzer_agent`, `3m / 25-call` fast budget) | **`0.10`** | **Main Leaderboard Anchor** |
+| Submission | Base Model | Adapter / Configuration | Public Score | Final Private Score | Role |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| **V1** (`tdk-gemma4-submission`) | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2` Ternary-LoRA (186 SWE-Lite, raw-JSON SFT) | `0.00` | `0.00` | Baseline diagnostic |
+| **V2** (`tdk-gemma4-submission-2`) | `gemma-4-e4b-it-qat-w4a16-ct` | `v1.2.2` Ternary-LoRA (`exclude_modules` fix, raw-JSON SFT) | `0.00` | `0.00` | Isolated PEFT loader fix |
+| **V3** (`tdk-gemma4-v13-e4b`) ✅ **Selected (1/2)** | `gemma-4-e4b-it-qat-w4a16-ct` | **`v1.3` Native `<\|tool_call>` Ternary-QAT LoRA** (314 tasks, 258 ternary layers, `6.9 MB` `.tdk`) | `0.03` | **`0.05`** (+67%) | **E4B Small-Model Prize Entry** |
+| **V4** (`tdk-gemma4-v13-31b-base`) ✅ **Selected (2/2)** | `gemma-4-31b-it-qat-w4a16-ct` | **Dobrya ADK Scaffold** (`agent.yaml` + `code_analyzer_agent`, `3m / 25-call` fast budget) | `0.10` | **`0.12`** (+20%) | **Main Leaderboard Anchor (+666 places)** |
 
 ---
 
