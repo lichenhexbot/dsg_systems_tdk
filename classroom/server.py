@@ -399,29 +399,42 @@ ENGINE_CONFIG: Dict[str, Any] = {
 
 async def call_local_llm(bot: Dict[str, Any], user_text: str, room_history: List[Dict[str, Any]]) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    url = ENGINE_CONFIG["base_url"].rstrip("/") + "/chat/completions"
+    base = ENGINE_CONFIG["base_url"].strip().rstrip("/")
+    if not base.endswith("/v1") and not base.endswith("/chat/completions"):
+        base = base + "/v1"
+    url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+
     messages = [{"role": "system", "content": bot["system_prompt"]}]
     for m in room_history[-6:]:
         role = "user" if m["sender"] == "user" else "assistant"
         messages.append({"role": role, "content": f"[{m['name']}]: {m['text']}"})
     messages.append({"role": "user", "content": user_text})
 
-    payload = {
-        "model": bot.get("model_alias") or ENGINE_CONFIG["base_model"],
-        "messages": messages,
-        "temperature": bot.get("temperature", 0.2),
-        "max_tokens": 320,
-    }
+    # Try the cartridge's dedicated LoRA alias first (vLLM --enable-lora),
+    # then automatically fall back to the Shared Base Model alias (Ollama / llama.cpp).
+    candidate_models: List[str] = []
+    if bot.get("model_alias"):
+        candidate_models.append(bot["model_alias"])
+    if ENGINE_CONFIG["base_model"] and ENGINE_CONFIG["base_model"] not in candidate_models:
+        candidate_models.append(ENGINE_CONFIG["base_model"])
+
     headers = {"Authorization": f"Bearer {ENGINE_CONFIG['api_key']}"}
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as sess:
-            async with sess.post(url, json=payload, headers=headers) as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    ms = round((time.perf_counter() - t0) * 1000.0, 1)
-                    LATENCY_HISTORY.append(ms)
-                    return {"text": content, "live_llm": True, "latency_ms": ms}
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=45)) as sess:
+            for model_name in candidate_models:
+                payload = {
+                    "model": model_name,
+                    "messages": messages,
+                    "temperature": bot.get("temperature", 0.2),
+                    "max_tokens": 320,
+                }
+                async with sess.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        content = data["choices"][0]["message"]["content"]
+                        ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                        LATENCY_HISTORY.append(ms)
+                        return {"text": content, "live_llm": True, "latency_ms": ms}
     except Exception:
         pass
 
