@@ -670,8 +670,14 @@ async def save_room_jsonl(room_id: str):
 
 
 if __name__ == "__main__":
+    import argparse
     import uvicorn
 
+    parser = argparse.ArgumentParser(description="Dobrya Classroom (TDK v1.4) Server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+
     ensure_tri_hole_guard()
-    print("🚀 Dobrya Classroom (TDK v1.4) starting at http://127.0.0.1:8080")
-    uvicorn.run(app, host="127.0.0.1", port=8080, log_level="info")
+    print(f"🚀 Dobrya Classroom (TDK v1.4) starting at http://{args.host}:{args.port}")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
